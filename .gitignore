@@ -1,0 +1,7 @@
+.env
+.env.*
+!.env.example
+*.gguf
+*.o
+/run
+.DS_Store
