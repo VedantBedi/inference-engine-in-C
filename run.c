@@ -3,6 +3,7 @@
 #include <string.h>
 #include <inttypes.h>
 #include <stdlib.h>
+#include <limits.h>
 
 #include "gguf.h"
 #include "ggml.h"
@@ -217,6 +218,8 @@ int main(void){
         size_t bytes_read4 = fread(&(metadata), sizeof(metadata), 1, file);
         printf("%" PRIu64 "\n", metadata);        
 
+        uint32_t alignment = GGUF_DEFAULT_ALIGNMENT;
+
         // reading the actual GGUF file metadata
         
         for(uint64_t metadata_count = 0; metadata_count < metadata; metadata_count++){
@@ -230,7 +233,18 @@ int main(void){
             }
             printf("%s\n", key);
             printf("%" PRIu32 "\n", value_type);
-            if(!read_gguf_value(file, value_type)){
+            if(strcmp(key, GGUF_KEY_GENERAL_ALIGNMENT) == 0){
+                if(value_type != GGUF_TYPE_UINT32 ||
+                   fread(&alignment, sizeof(alignment), 1, file) != 1 ||
+                   alignment == 0 || (alignment & (alignment - 1)) != 0){
+                    fprintf(stderr, "Invalid GGUF alignment. Terminating parsing.\n");
+                    free(key);
+                    fclose(file);
+                    return EXIT_FAILURE;
+                }
+                printf("%" PRIu32 "\n", alignment);
+            }
+            else if(!read_gguf_value(file, value_type)){
                 fprintf(stderr, "Failed to read metadata value. Terminating parsing.\n");
                 free(key);
                 fclose(file);
@@ -238,6 +252,10 @@ int main(void){
             }
             free(key);
         }
+
+        // Remember the first tensor descriptor for the F32 weight exercise.
+        uint64_t first_tensor_offset = 0;
+        bool first_tensor_is_f32_vector = false;
 
         // reading the tensor information
         for(uint64_t tensor_index = 0; tensor_index < tensor_data; tensor_index++){
@@ -264,6 +282,12 @@ int main(void){
                 return EXIT_FAILURE;
             }
 
+            if(tensor_index == 0){
+                first_tensor_offset = tensor_offset;
+                first_tensor_is_f32_vector = tensor_type == GGML_TYPE_F32 &&
+                    no_of_dimensions == 1 && dimensions[0] == 1024;
+            }
+
             printf("Tensor %" PRIu64 "/%" PRIu64 "\n", tensor_index + 1, tensor_data);
             printf("Name: %s\n", tensor_name);
             printf("Dimensions: %" PRIu32 "\n", no_of_dimensions);
@@ -275,6 +299,47 @@ int main(void){
             free(tensor_name);
         }
 
+        // Calculate the aligned starting position of the tensor data.
+        long position = ftell(file);
+        if(position == -1L){
+            fprintf(stderr, "Failed to determine the tensor data position.\n");
+            fclose(file);
+            return EXIT_FAILURE;
+        }
+        uint64_t padding = (alignment - ((uint64_t)position % alignment)) % alignment;
+        uint64_t start_position = (uint64_t)position + padding;
+        printf("Tensor information ends at: %ld\n", position);
+        printf("Alignment: %" PRIu32 "\n", alignment);
+        printf("Padding: %" PRIu64 "\n", padding);
+        printf("Tensor data starts at: %" PRIu64 "\n", start_position);
+
+        // Read the first tensor, which is a vector of 1024 F32 weights in this model.
+        if(!first_tensor_is_f32_vector){
+            fprintf(stderr, "Expected the first tensor to contain 1024 F32 weights.\n");
+            fclose(file);
+            return EXIT_FAILURE;
+        }
+        if(start_position > (uint64_t)LONG_MAX ||
+           first_tensor_offset > (uint64_t)LONG_MAX - start_position ||
+           fseek(file, (long)(start_position + first_tensor_offset), SEEK_SET) != 0){
+            fprintf(stderr, "Failed to seek to the first tensor.\n");
+            fclose(file);
+            return EXIT_FAILURE;
+        }
+
+        float weights[1024];
+        size_t weights_read = fread(weights, sizeof(weights[0]), 1024, file);
+        if(weights_read != 1024){
+            fprintf(stderr, "Failed to read all 1024 tensor weights.\n");
+            fclose(file);
+            return EXIT_FAILURE;
+        }
+        printf("Read %zu F32 weights. First five:\n", weights_read);
+        for(size_t i = 0; i < 5; i++){
+            printf("%f\n", weights[i]);
+        }
+
+        
         fclose(file);
 
         //validating the gguf file
