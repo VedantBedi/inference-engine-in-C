@@ -5,6 +5,7 @@
 #include <stdlib.h>
 
 #include "gguf.h"
+#include "ggml.h"
 
 #define FILE_PATH "/Users/vedantbedi/Desktop/Everything/Vedant-Career/8th Sem/Plan/Projects/microinfer/Qwen3.5-0.8B-UD-Q8_K_XL.gguf"
 
@@ -208,9 +209,9 @@ int main(void){
         size_t bytes_read2 = fread(&(version), sizeof(version), 1, file);
         printf("%" PRIu32 "\n", version);
 
-        uint64_t tensor;
-        size_t bytes_read3 = fread(&(tensor), sizeof(tensor), 1, file);
-        printf("%" PRIu64 "\n", tensor);
+        uint64_t tensor_data;
+        size_t bytes_read3 = fread(&(tensor_data), sizeof(tensor_data), 1, file);
+        printf("%" PRIu64 "\n", tensor_data);
 
         uint64_t metadata;
         size_t bytes_read4 = fread(&(metadata), sizeof(metadata), 1, file);
@@ -236,6 +237,42 @@ int main(void){
                 return EXIT_FAILURE;
             }
             free(key);
+        }
+
+        // reading the tensor information
+        for(uint64_t tensor_index = 0; tensor_index < tensor_data; tensor_index++){
+            char *tensor_name = read_gguf_string(file);
+            uint32_t no_of_dimensions;
+            if(tensor_name == NULL ||
+               fread(&no_of_dimensions, sizeof(no_of_dimensions), 1, file) != 1 ||
+               no_of_dimensions > GGML_MAX_DIMS){
+                fprintf(stderr, "Invalid tensor name or dimension count. Terminating parsing.\n");
+                free(tensor_name);
+                fclose(file);
+                return EXIT_FAILURE;
+            }
+
+            uint64_t dimensions[GGML_MAX_DIMS];
+            uint32_t tensor_type;
+            uint64_t tensor_offset;
+            if(fread(dimensions, sizeof(dimensions[0]), no_of_dimensions, file) != no_of_dimensions ||
+               fread(&tensor_type, sizeof(tensor_type), 1, file) != 1 ||
+               fread(&tensor_offset, sizeof(tensor_offset), 1, file) != 1){
+                fprintf(stderr, "Failed to read tensor information. Terminating parsing.\n");
+                free(tensor_name);
+                fclose(file);
+                return EXIT_FAILURE;
+            }
+
+            printf("Tensor %" PRIu64 "/%" PRIu64 "\n", tensor_index + 1, tensor_data);
+            printf("Name: %s\n", tensor_name);
+            printf("Dimensions: %" PRIu32 "\n", no_of_dimensions);
+            for(uint32_t i = 0; i < no_of_dimensions; i++){
+                printf("%" PRIu64 "\n", dimensions[i]);
+            }
+            printf("Type: %" PRIu32 "\n", tensor_type);
+            printf("Offset: %" PRIu64 "\n", tensor_offset);
+            free(tensor_name);
         }
 
         fclose(file);
