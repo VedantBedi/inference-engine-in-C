@@ -68,9 +68,11 @@ struct gguf_tensor_info {
     uint64_t dimensions[GGML_MAX_DIMS];
     uint32_t type;
     uint64_t offset;
+    uint64_t size_bytes; // Computed once from the tensor type and dimensions.
+    void *owned_data;   // Buffered weights, allocated only when needed.
 };
 
-// The context owns the open file, tensor array and tensor names.
+// The context owns the file, mapping, tensor descriptors and buffered weights.
 struct gguf_context {
     FILE *file;
     uint64_t file_size;
@@ -79,6 +81,7 @@ struct gguf_context {
     uint64_t metadata_count;
     uint32_t alignment;
     uint64_t data_offset;
+    const unsigned char *mapped_data;
     struct gguf_tensor_info *tensors;
 };
 
@@ -95,7 +98,12 @@ uint64_t tensor_size(const struct gguf_tensor_info *tensor);
 struct gguf_tensor_info *find_tensor(struct gguf_tensor_info *tensors,
                                     uint64_t count, const char *name);
 
-// On success, returns allocated raw weight bytes. The caller must free them.
+// Returns read-only bytes owned by the context. Pass a tensor from this context.
+// The pointer remains valid until gguf_close(), and must not be freed by the caller.
+const void *gguf_tensor_data(struct gguf_context *ctx,
+                             struct gguf_tensor_info *tensor);
+
+// Returns an independent allocated copy of the raw weights. The caller frees it.
 void *gguf_load_tensor(struct gguf_context *ctx,
                        const struct gguf_tensor_info *tensor);
 

@@ -10,6 +10,14 @@
 #include <stdlib.h>
 #include <string.h>
 
+#if !defined(MICROINFER_NO_MMAP) && defined(_WIN32)
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <io.h>
+#elif !defined(MICROINFER_NO_MMAP) && (defined(__unix__) || defined(__APPLE__))
+#include <sys/mman.h>
+#endif
+
 // File offsets must be able to address models larger than 2 GB.
 static bool seek_file(FILE *file, uint64_t offset, int origin){
     if(offset > INT64_MAX){
@@ -325,6 +333,42 @@ struct gguf_tensor_info *find_tensor(
     return NULL;
 }
 
+// Map the file read-only. Failure leaves buffered loading available.
+static void map_gguf_file(struct gguf_context *ctx){
+    if(ctx->file_size == 0 || ctx->file_size > SIZE_MAX){
+        return;
+    }
+#if !defined(MICROINFER_NO_MMAP) && defined(_WIN32)
+    intptr_t file_handle = _get_osfhandle(_fileno(ctx->file));
+    if(file_handle == -1){
+        return;
+    }
+    HANDLE mapping = CreateFileMappingW((HANDLE)file_handle, NULL, PAGE_READONLY, 0, 0, NULL);
+    if(mapping != NULL){
+        ctx->mapped_data = MapViewOfFile(mapping, FILE_MAP_READ, 0, 0, 0);
+        CloseHandle(mapping);
+    }
+#elif !defined(MICROINFER_NO_MMAP) && (defined(__unix__) || defined(__APPLE__))
+    void *mapping = mmap(NULL, (size_t)ctx->file_size, PROT_READ, MAP_PRIVATE,
+                         fileno(ctx->file), 0);
+    if(mapping != MAP_FAILED){
+        ctx->mapped_data = mapping;
+    }
+#endif
+}
+
+static void unmap_gguf_file(struct gguf_context *ctx){
+    if(ctx->mapped_data == NULL){
+        return;
+    }
+#if !defined(MICROINFER_NO_MMAP) && defined(_WIN32)
+    UnmapViewOfFile(ctx->mapped_data);
+#elif !defined(MICROINFER_NO_MMAP) && (defined(__unix__) || defined(__APPLE__))
+    munmap((void *)ctx->mapped_data, (size_t)ctx->file_size);
+#endif
+    ctx->mapped_data = NULL;
+}
+
 void gguf_close(struct gguf_context *ctx){
     if(ctx == NULL){
         return;
@@ -332,9 +376,11 @@ void gguf_close(struct gguf_context *ctx){
     if(ctx->tensors != NULL){
         for(uint64_t i = 0; i < ctx->tensor_count; i++){
             free(ctx->tensors[i].name);
+            free(ctx->tensors[i].owned_data);
         }
         free(ctx->tensors);
     }
+    unmap_gguf_file(ctx);
     if(ctx->file != NULL){
         fclose(ctx->file);
     }
@@ -426,13 +472,13 @@ static bool read_tensor_information(struct gguf_context *ctx){
             fprintf(stderr, "Failed to read tensor information.\n");
             return false;
         }
+        tensor->size_bytes = tensor_size(tensor);
     }
     return true;
 }
 
 static bool tensor_fits_file(const struct gguf_context *ctx,
-                             const struct gguf_tensor_info *tensor){
-    uint64_t size = tensor_size(tensor);
+                             const struct gguf_tensor_info *tensor, uint64_t size){
     if(size == 0 || ctx->alignment == 0 || tensor->offset % ctx->alignment != 0 ||
        ctx->data_offset > ctx->file_size){
         return false;
@@ -449,15 +495,15 @@ static bool tensor_fits_file(const struct gguf_context *ctx,
 static bool validate_tensors(const struct gguf_context *ctx){
     for(uint64_t i = 0; i < ctx->tensor_count; i++){
         const struct gguf_tensor_info *tensor = &ctx->tensors[i];
-        if(!tensor_fits_file(ctx, tensor)){
+        if(!tensor_fits_file(ctx, tensor, tensor->size_bytes)){
             fprintf(stderr, "Unsupported type, invalid shape or invalid file range for tensor %s.\n", tensor->name);
             return false;
         }
 
-        uint64_t end = tensor->offset + tensor_size(tensor);
+        uint64_t end = tensor->offset + tensor->size_bytes;
         for(uint64_t j = 0; j < i; j++){
             const struct gguf_tensor_info *previous = &ctx->tensors[j];
-            uint64_t previous_end = previous->offset + tensor_size(previous);
+            uint64_t previous_end = previous->offset + previous->size_bytes;
             if(tensor->offset < previous_end && previous->offset < end){
                 fprintf(stderr, "Overlapping tensors: %s and %s.\n", tensor->name, previous->name);
                 return false;
@@ -515,17 +561,15 @@ struct gguf_context *gguf_open(const char *path){
         gguf_close(ctx);
         return NULL;
     }
+    if(ctx->tensor_count > 0){
+        map_gguf_file(ctx);
+    }
     return ctx;
 }
 
-void *gguf_load_tensor(struct gguf_context *ctx,
-                       const struct gguf_tensor_info *tensor){
-    if(ctx == NULL || tensor == NULL || !tensor_fits_file(ctx, tensor)){
-        fprintf(stderr, "Invalid tensor file range.\n");
-        return NULL;
-    }
-
-    uint64_t size = tensor_size(tensor);
+// Allocate and read a tensor when a mapped view is unavailable or a copy is requested.
+static void *read_tensor_bytes(struct gguf_context *ctx,
+                               const struct gguf_tensor_info *tensor, uint64_t size){
     if(size > SIZE_MAX){
         fprintf(stderr, "Tensor is too large for this system.\n");
         return NULL;
@@ -547,4 +591,36 @@ void *gguf_load_tensor(struct gguf_context *ctx,
         return NULL;
     }
     return weights;
+}
+
+const void *gguf_tensor_data(struct gguf_context *ctx,
+                             struct gguf_tensor_info *tensor){
+    if(ctx == NULL || tensor == NULL ||
+       !tensor_fits_file(ctx, tensor, tensor->size_bytes)){
+        fprintf(stderr, "Invalid tensor file range.\n");
+        return NULL;
+    }
+
+    if(ctx->mapped_data != NULL){
+        return ctx->mapped_data + ctx->data_offset + tensor->offset;
+    }
+
+    // The context keeps the buffered weights for subsequent requests.
+    if(tensor->owned_data == NULL){
+        tensor->owned_data = read_tensor_bytes(ctx, tensor, tensor->size_bytes);
+    }
+    return tensor->owned_data;
+}
+
+void *gguf_load_tensor(struct gguf_context *ctx,
+                       const struct gguf_tensor_info *tensor){
+    if(ctx == NULL || tensor == NULL){
+        return NULL;
+    }
+    uint64_t size = tensor_size(tensor);
+    if(!tensor_fits_file(ctx, tensor, size)){
+        fprintf(stderr, "Invalid tensor file range.\n");
+        return NULL;
+    }
+    return read_tensor_bytes(ctx, tensor, size);
 }

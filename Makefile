@@ -1,8 +1,8 @@
 CC ?= cc
-CFLAGS ?= -std=c11 -Wall -Wextra
+CFLAGS ?= -std=c11 -O3 -Wall -Wextra
 
 run: run.c gguf.c gguf.h tensor.h
-	$(CC) $(CFLAGS) run.c gguf.c -o run
+	$(CC) $(CPPFLAGS) $(CFLAGS) run.c gguf.c $(LDFLAGS) $(LDLIBS) -o run
 
 .PHONY: clean
 clean:

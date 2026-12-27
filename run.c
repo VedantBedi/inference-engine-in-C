@@ -1,6 +1,7 @@
 #include "gguf.h"
 #include <inttypes.h>
 #include <stdlib.h>
+#include <string.h>
 
 #define FILE_PATH "/Users/vedantbedi/Desktop/Everything/Vedant-Career/8th Sem/Plan/Projects/microinfer/Qwen3.5-0.8B-UD-Q8_K_XL.gguf"
 
@@ -26,12 +27,13 @@ int main(int argc, char *argv[]){
         }
         printf("Type: %" PRIu32 "\n", tensor->type);
         printf("Offset: %" PRIu64 "\n", tensor->offset);
-        printf("Size: %" PRIu64 " bytes\n", tensor_size(tensor));
+        printf("Size: %" PRIu64 " bytes\n", tensor->size_bytes);
     }
 
     printf("File size: %" PRIu64 " bytes\n", ctx->file_size);
     printf("Alignment: %" PRIu32 "\n", ctx->alignment);
     printf("Tensor data starts at: %" PRIu64 "\n", ctx->data_offset);
+    printf("Weight access: %s\n", ctx->mapped_data != NULL ? "memory mapped" : "buffered");
 
     // Load a tensor specified by the user, or inspect the first one.
     const char *name = NULL;
@@ -50,31 +52,32 @@ int main(int argc, char *argv[]){
             return EXIT_FAILURE;
         }
 
-        void *weights = gguf_load_tensor(ctx, tensor);
+        const void *weights = gguf_tensor_data(ctx, tensor);
         if(weights == NULL){
             gguf_close(ctx);
             return EXIT_FAILURE;
         }
-        printf("Loaded %s (%" PRIu64 " bytes).\n", tensor->name, tensor_size(tensor));
+        printf("Loaded %s (%" PRIu64 " bytes).\n", tensor->name, tensor->size_bytes);
 
         if(tensor->type == GGML_TYPE_F32){
-            float *values = weights;
+            const unsigned char *bytes = weights;
             uint64_t count = tensor_element_count(tensor);
             printf("First F32 weights:\n");
             for(uint64_t i = 0; i < count && i < 5; i++){
-                printf("%f\n", values[i]);
+                float value;
+                memcpy(&value, bytes + i * sizeof(value), sizeof(value));
+                printf("%f\n", value);
             }
         }
         else{
-            unsigned char *bytes = weights;
-            uint64_t size = tensor_size(tensor);
+            const unsigned char *bytes = weights;
+            uint64_t size = tensor->size_bytes;
             printf("First raw weight bytes:\n");
             for(uint64_t i = 0; i < size && i < 16; i++){
                 printf("%02x ", (unsigned int)bytes[i]);
             }
             printf("\n");
         }
-        free(weights);
     }
 
     gguf_close(ctx);
