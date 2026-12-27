@@ -1,18 +1,15 @@
+# MicroInfer
 
-# GGUF header reader
-
-This program reads the header of a GGUF model file. The model path is configured
-locally in `.env` and is not committed to Git.
-
-## Configure
-
-Copy `.env.example` to `.env` and set `FILE_PATH` to the path of your GGUF file.
-Paths are resolved from the directory where you run the program. You can also
-provide `FILE_PATH` as an environment variable.
+A small GGUF parser written in C.
 
 ## Build and run
 
 ```sh
-cc -std=gnu17 -Wall -Wextra run.c -o run
-./run
+make run
+./run /path/to/model.gguf
+./run /path/to/model.gguf output_norm.weight
 ```
+
+The optional second argument selects a tensor to load by name. Without it, the program loads the first tensor in the file. Running without arguments uses the local model path in `run.c`.
+
+`tensor.h` defines GGUF-compatible tensor types and dimension limits. `gguf.h` defines the parser API and tensor descriptors. `gguf.c` parses and validates the file, loads raw tensor weights, and frees allocated resources. `run.c` demonstrates how to use the API.
