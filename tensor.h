@@ -1,6 +1,9 @@
 #ifndef MICROINFER_TENSOR_H
 #define MICROINFER_TENSOR_H
 
+#include <stdbool.h>
+#include <stdint.h>
+
 // GGUF stores the GGML tensor type IDs on disk.
 // Keep their numeric values compatible when adding supported formats.
 #define GGML_MAX_DIMS 4
@@ -53,5 +56,25 @@ enum ggml_type {
     GGML_TYPE_PTQ1_0  = 143, // ternary, group 128
     GGML_TYPE_COUNT   = 144,
 };
+
+struct tensor {
+    enum ggml_type type;
+    uint32_t n_dims;
+    uint64_t dimensions[GGML_MAX_DIMS];
+    uint64_t strides[GGML_MAX_DIMS];
+
+    const void *data;
+    void *owned_data;
+};
+
+// Return an empty tensor (data == NULL) on invalid arguments or allocation failure.
+struct tensor tensor_create(uint32_t n_dims, const uint64_t *dimensions);
+// The caller must keep borrowed F32 data alive for the lifetime of the view.
+struct tensor tensor_view(uint32_t n_dims, const uint64_t *dimensions, const void *data);
+uint64_t tensor_numel(const struct tensor *tensor);
+bool tensor_compute_strides(struct tensor *tensor);
+bool tensor_get_f32(const struct tensor *tensor, const uint64_t *indices, float *value);
+bool tensor_set_f32(struct tensor *tensor, const uint64_t *indices, float value);
+void tensor_free(struct tensor *tensor);
 
 #endif

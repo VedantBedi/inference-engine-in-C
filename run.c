@@ -60,14 +60,29 @@ int main(int argc, char *argv[]){
         printf("Loaded %s (%" PRIu64 " bytes).\n", tensor->name, tensor->size_bytes);
 
         if(tensor->type == GGML_TYPE_F32){
-            const unsigned char *bytes = weights;
-            uint64_t count = tensor_element_count(tensor);
+            struct tensor view = tensor_view(tensor->n_dims, tensor->dimensions, weights);
+            if(view.data == NULL){
+                gguf_close(ctx);
+                return EXIT_FAILURE;
+            }
+            uint64_t count = tensor_numel(&view);
             printf("First F32 weights:\n");
             for(uint64_t i = 0; i < count && i < 5; i++){
                 float value;
-                memcpy(&value, bytes + i * sizeof(value), sizeof(value));
+                uint64_t indices[GGML_MAX_DIMS] = {0};
+                uint64_t remaining = i;
+                for(uint32_t d = 0; d < view.n_dims; d++){
+                    indices[d] = remaining % view.dimensions[d];
+                    remaining /= view.dimensions[d];
+                }
+                if(!tensor_get_f32(&view, indices, &value)){
+                    tensor_free(&view);
+                    gguf_close(ctx);
+                    return EXIT_FAILURE;
+                }
                 printf("%f\n", value);
             }
+            tensor_free(&view);
         }
         else{
             const unsigned char *bytes = weights;
