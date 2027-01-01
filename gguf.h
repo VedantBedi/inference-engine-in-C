@@ -90,8 +90,6 @@ struct gguf_context *gguf_open(const char *path);
 void gguf_close(struct gguf_context *ctx);
 
 uint64_t tensor_element_count(const struct gguf_tensor_info *tensor);
-uint64_t tensor_block_size(uint32_t type);
-uint64_t tensor_block_bytes(uint32_t type);
 uint64_t tensor_size(const struct gguf_tensor_info *tensor);
 
 // The returned descriptor belongs to the context.

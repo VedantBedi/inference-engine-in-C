@@ -257,48 +257,6 @@ uint64_t tensor_element_count(const struct gguf_tensor_info *tensor){
     return count;
 }
 
-// Number of weights represented by one storage block.
-uint64_t tensor_block_size(uint32_t type){
-    switch(type){
-        case GGML_TYPE_F32:
-        case GGML_TYPE_F16:
-        case GGML_TYPE_BF16:
-        case GGML_TYPE_F64:
-            return 1;
-        case GGML_TYPE_Q4_0:
-        case GGML_TYPE_Q8_0:
-            return 32;
-        case GGML_TYPE_Q4_K:
-        case GGML_TYPE_Q6_K:
-            return 256;
-        default:
-            return 0;
-    }
-}
-
-// Number of bytes occupied by one storage block, including its scales.
-uint64_t tensor_block_bytes(uint32_t type){
-    switch(type){
-        case GGML_TYPE_F32:
-            return 4;
-        case GGML_TYPE_F16:
-        case GGML_TYPE_BF16:
-            return 2;
-        case GGML_TYPE_F64:
-            return 8;
-        case GGML_TYPE_Q4_0:
-            return 18;
-        case GGML_TYPE_Q8_0:
-            return 34;
-        case GGML_TYPE_Q4_K:
-            return 144;
-        case GGML_TYPE_Q6_K:
-            return 210;
-        default:
-            return 0;
-    }
-}
-
 // Returns the number of stored bytes, or zero if the tensor is invalid.
 uint64_t tensor_size(const struct gguf_tensor_info *tensor){
     uint64_t element_count = tensor_element_count(tensor);

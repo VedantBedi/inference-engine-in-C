@@ -76,5 +76,32 @@ bool tensor_compute_strides(struct tensor *tensor);
 bool tensor_get_f32(const struct tensor *tensor, const uint64_t *indices, float *value);
 bool tensor_set_f32(struct tensor *tensor, const uint64_t *indices, float value);
 void tensor_free(struct tensor *tensor);
+bool tensor_add(const struct tensor *a,
+                const struct tensor *b,
+                struct tensor *out);
+bool tensor_mul(const struct tensor *a,
+                const struct tensor *b,
+                struct tensor *out);
+
+// Storage traits shared with the GGUF parser.
+uint64_t tensor_block_size(uint32_t type);
+uint64_t tensor_block_bytes(uint32_t type);
+// Borrow contiguous, encoded GGUF data. The caller owns its lifetime.
+struct tensor tensor_view_typed(enum ggml_type type, uint32_t n_dims,
+                                const uint64_t *dimensions, const void *data);
+// Dot and matrix operations accept supported encoded weights as their first input.
+// A is {K, M}, B is {N, K}, out is {N, M}; matvec uses {K}, {M}.
+bool tensor_dot(const struct tensor *a, const struct tensor *b, float *out);
+bool tensor_matvec(const struct tensor *a, const struct tensor *x, struct tensor *out);
+bool tensor_matmul(const struct tensor *a, const struct tensor *b, struct tensor *out);
+// Reshape is a borrowed F32 view; transpose writes a contiguous F32 matrix.
+struct tensor tensor_reshape(const struct tensor *a, uint32_t n_dims, const uint64_t *dimensions);
+bool tensor_transpose(const struct tensor *a, struct tensor *out);
+// Normalize each contiguous dimension-zero row; weight may be NULL or a vector.
+bool tensor_rmsnorm(const struct tensor *a, const struct tensor *weight, float eps, struct tensor *out);
+bool tensor_silu(const struct tensor *a, struct tensor *out);
+bool tensor_softmax(const struct tensor *a, struct tensor *out);
+// Decode all weights to an independently allocated F32 output of the same shape.
+bool tensor_dequantize(const struct tensor *a, struct tensor *out);
 
 #endif

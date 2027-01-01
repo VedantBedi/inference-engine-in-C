@@ -5,3 +5,5 @@
 *.o
 /run
 .DS_Store
+
+/tensor_test

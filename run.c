@@ -92,6 +92,24 @@ int main(int argc, char *argv[]){
                 printf("%02x ", (unsigned int)bytes[i]);
             }
             printf("\n");
+
+            // Decode only the first storage block for inspection.
+            uint64_t block = tensor_block_size(tensor->type);
+            struct tensor view = tensor_view_typed((enum ggml_type)tensor->type, 1, &block, weights);
+            struct tensor decoded = tensor_create(1, &block);
+            if(!tensor_dequantize(&view, &decoded)){
+                tensor_free(&view);
+                tensor_free(&decoded);
+                gguf_close(ctx);
+                return EXIT_FAILURE;
+            }
+            printf("First decoded weights:\n");
+            const float *values = decoded.data;
+            for(uint64_t i = 0; i < block && i < 5; i++){
+                printf("%f\n", values[i]);
+            }
+            tensor_free(&view);
+            tensor_free(&decoded);
         }
     }
 
